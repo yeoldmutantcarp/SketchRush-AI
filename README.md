@@ -16,26 +16,22 @@ SketchRush AI is a free browser drawing challenge. Enter an idea, generate a ref
 
 ## Automatic free AI image generation
 
-SketchRush AI now includes an optional **Generate with Free AI** mode. It uses the open-source `web-txt2img` browser library with the SD-Turbo model.
+SketchRush AI automatically generates the reference image when you click **Create Challenge**. It uses the open-source `web-txt2img` library and SD-Turbo model.
 
 - No paid API, subscription, credits, API key, account, or credit card.
-- Image inference runs locally in the browser using WebGPU; there is no image-generation server.
-- The first use downloads the model files (several GB). The browser may cache them for later visits.
-- Requires a compatible WebGPU browser and graphics device. If WebGPU is unavailable or the device runs out of memory, use the manual image-import option instead.
-- The model generates 512×512 images. Results and speed vary by hardware.
+- Image inference runs locally in the browser using WebGPU; there is no generation server.
+- The first use downloads model and tokenizer files (several GB); browser caching can speed up later visits.
+- Requires a compatible WebGPU browser and graphics device. The model may be too demanding for some integrated graphics devices.
+- If WebGPU is unavailable or the model cannot fit in graphics memory, automatic generation will show an error instead of sending you to another website.
+- Generated images are 512×512. Speed and quality depend on hardware.
 
-The library and model are open source; see [web-txt2img](https://github.com/lacerbi/web-txt2img) and its [technical documentation](https://github.com/lacerbi/web-txt2img/blob/main/README.md).
+The integration follows the library's documented worker API and Vite build setup: [web-txt2img documentation](https://github.com/lacerbi/web-txt2img).
 
-## Optional Perchance import
+## Build and publish
 
-You can still use Perchance manually if you prefer its image style:
+This repository uses Vite to bundle the AI worker and its dependencies. GitHub Actions builds the site and deploys the `dist` folder.
 
-1. Enter your idea in SketchRush AI.
-2. Click Open Perchance generator.
-3. Generate an image on Perchance and save it.
-4. Return to SketchRush AI and import the saved image.
-
-SketchRush does not call an undocumented Perchance API or automate another site's private browser controls.
+In repository **Settings → Pages**, set **Build and deployment → Source** to **GitHub Actions**. The workflow is `.github/workflows/pages.yml`.
 
 ## Scoring
 The score is calculated locally in the browser. It combines downscaled luminance structure, edge patterns and coarse colour distribution. It is an approximate visual similarity measure, not an AI judgement of artistic quality. A score of 50% or higher passes the round.
