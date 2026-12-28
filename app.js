@@ -1,3 +1,12 @@
+import { Txt2ImgWorkerClient } from "web-txt2img";
+import { env } from "@xenova/transformers";
+
+env.allowLocalModels = false;
+env.allowRemoteModels = true;
+env.remoteHost = "https://huggingface.co/";
+env.remotePathTemplate = "{model}/resolve/{revision}/";
+env.useBrowserCache = true;
+
 (() => {
 "use strict";
 const $=id=>document.getElementById(id), levels={easy:180,normal:120,hard:75,expert:45};
@@ -12,7 +21,7 @@ function snapshot(){undoStack.push(canvas.toDataURL("image/png"));if(undoStack.l
 function restore(src){const im=new Image();im.onload=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);ctx.drawImage(im,0,0)};im.src=src}
 function updateUndoRedo(){for(const [id,ok] of [["undoBtn",undoStack.length],["redoBtn",redoStack.length]]){$(id).disabled=!ok;$(id).style.opacity=ok?"1":".4"}}
 function clearCanvas(){ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);strokes=0;$("strokeStatus").textContent="0 strokes";$("canvasPlaceholder").style.display="grid"}
-function startRound(){clearError();if(!$("promptInput").value.trim()){showError("Add an image idea first, or use Random idea.");$("promptInput").focus();return}$("challengePanel").classList.remove("hidden");$("resultsPanel").classList.add("hidden");$("setupPanel").classList.add("hidden");$("challengePanel").scrollIntoView({behavior:"smooth",block:"start"});remaining=levels[difficulty];roundStarted=false;updateTimer();clearCanvas();undoStack=[];redoStack=[];updateUndoRedo();if(timerId)clearInterval(timerId);timerId=null;$("beginDrawingBtn").disabled=!referenceImage;$("beginDrawingBtn").textContent="START TIMER & DRAW";$("submitBtn").disabled=true;$("endBtn").disabled=true}
+async function startRound(){clearError();if(!$("promptInput").value.trim()){showError("Add an image idea first, or use Random idea.");$("promptInput").focus();return} const generated=await generateLocalReference($("promptInput").value.trim()); if(!generated)return;$("challengePanel").classList.remove("hidden");$("resultsPanel").classList.add("hidden");$("setupPanel").classList.add("hidden");$("challengePanel").scrollIntoView({behavior:"smooth",block:"start"});remaining=levels[difficulty];roundStarted=false;updateTimer();clearCanvas();undoStack=[];redoStack=[];updateUndoRedo();if(timerId)clearInterval(timerId);timerId=null;$("beginDrawingBtn").disabled=!referenceImage;$("beginDrawingBtn").textContent="START TIMER & DRAW";$("submitBtn").disabled=true;$("endBtn").disabled=true}
 function point(e){const r=canvas.getBoundingClientRect();return{x:(e.clientX-r.left)*canvas.width/r.width,y:(e.clientY-r.top)*canvas.height/r.height}}
 function startDraw(e){if($("challengePanel").classList.contains("hidden")||!roundStarted||remaining<=0)return;e.preventDefault();snapshot();drawing=true;const p=point(e);ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle=activeTool==="eraser"?"#fff":$("brushColor").value;ctx.lineWidth=Number($("brushSize").value)*(canvas.width/canvas.clientWidth);ctx.lineTo(p.x+.01,p.y+.01);ctx.stroke();$("canvasPlaceholder").style.display="none";try{canvas.setPointerCapture(e.pointerId)}catch(_){}}
 function moveDraw(e){if(!drawing)return;e.preventDefault();const p=point(e);ctx.lineTo(p.x,p.y);ctx.stroke()}
@@ -32,36 +41,33 @@ canvas.addEventListener("pointerdown",startDraw);canvas.addEventListener("pointe
 document.querySelectorAll(".tool[data-tool]").forEach(b=>b.addEventListener("click",()=>{activeTool=b.dataset.tool;document.querySelectorAll(".tool[data-tool]").forEach(x=>x.classList.toggle("active",x===b))}));
 $("brushSize").addEventListener("input",e=>$("sizeValue").textContent=e.target.value);
 $("undoBtn").addEventListener("click",()=>{if(!undoStack.length)return;redoStack.push(canvas.toDataURL());restore(undoStack.pop());updateUndoRedo()});$("redoBtn").addEventListener("click",()=>{if(!redoStack.length)return;undoStack.push(canvas.toDataURL());restore(redoStack.pop());updateUndoRedo()});$("clearBtn").addEventListener("click",()=>{snapshot();clearCanvas()});$("promptInput").addEventListener("keydown",e=>{if(e.key==="Enter")startRound()});
-let localAIClient=null,localAIReady=false,localAIBusy=false;
+const localAIClient=Txt2ImgWorkerClient.createDefault();
+let localAIReady=false,localAIBusy=false;
 function setGenStatus(message,pct){$("genProgress").classList.remove("hidden");$("genStatus").textContent=message;if(typeof pct==="number")$("genProgressBar").value=Math.max(0,Math.min(100,pct));else $("genProgressBar").removeAttribute("value")}
-async function generateLocalReference(){
- if(localAIBusy)return;
- const prompt=$("promptInput").value.trim();
- if(!prompt){showError("Enter an image idea first, then generate your reference.");$("promptInput").focus();return}
- const btn=$("generateLocalBtn");localAIBusy=true;btn.disabled=true;btn.textContent="PREPARING FREE AI…";$("genProgress").classList.remove("hidden");$("genProgressBar").value=0;clearError();
+async function generateLocalReference(prompt){
+ if(localAIBusy)return false;
+ localAIBusy=true;const btn=$("startBtn");btn.disabled=true;btn.textContent="GENERATING YOUR IMAGE…";$("genProgress").classList.remove("hidden");$("genProgressBar").value=0;
  try{
-  if(!localAIClient){
-   setGenStatus("Loading browser AI engine…",2);
-   const mod=await import("https://cdn.jsdelivr.net/npm/web-txt2img@0.3.1/+esm");
-   if(!mod.Txt2ImgWorkerClient)throw new Error("The browser AI library did not load correctly. Please refresh and try again.");
-   localAIClient=mod.Txt2ImgWorkerClient.createDefault();
-  }
+  if(!navigator.gpu)throw new Error("WebGPU is unavailable in this browser/device. This local AI generator requires WebGPU; no account or payment can enable missing hardware support.");
+  setGenStatus("Checking browser graphics support…",1);
   const caps=await localAIClient.detect();
-  if(!caps||!caps.webgpu)throw new Error("This browser or graphics device does not currently support WebGPU. Try enabling browser hardware acceleration or use a compatible computer. No payment or API key can fix missing WebGPU support.");
+  if(!caps.webgpu)throw new Error("WebGPU is not supported by your current browser graphics setup.");
   if(!localAIReady){
-   setGenStatus("Downloading the free SD-Turbo model. First download may be several GB…",4);
-   const loaded=await localAIClient.load("sd-turbo",{backendPreference:["webgpu"]},p=>{const pct=typeof p.pct==="number"?p.pct:null;setGenStatus("Preparing AI model… "+(pct===null?"":pct+"%"),pct===null?undefined:Math.min(35,Math.round(pct*.35)))});
-   if(!loaded||!loaded.ok)throw new Error(loaded&&loaded.message?loaded.message:"The AI model could not be loaded on this device.");
+   setGenStatus("Downloading free SD-Turbo model and tokenizer. First download can be several GB…",2);
+   const loaded=await localAIClient.load("sd-turbo",{backendPreference:["webgpu"]},p=>setGenStatus(p.message||"Downloading AI model…",p.pct));
+   if(!loaded?.ok)throw new Error(loaded?.message||"The SD-Turbo model failed to load.");
    localAIReady=true;
   }
-  btn.textContent="GENERATING IMAGE…";setGenStatus("Creating your reference image on this device…",40);
-  const job=localAIClient.generate({prompt:"A clear, visually distinctive, friendly illustration of: "+prompt+". Centered subject, readable silhouette, coherent composition, appealing colours, simple uncluttered background.",seed:Math.floor(Math.random()*2147483647)},p=>{const phase=p.phase||"generating";setGenStatus("Generating locally · "+phase,typeof p.pct==="number"?Math.max(40,Math.min(99,40+Math.round(p.pct*.6))):undefined)});
-  const result=await job.promise;
-  if(!result||!result.ok)throw new Error(result&&result.message?result.message:"Image generation did not complete. Your device may have run out of graphics memory.");
-  const url=URL.createObjectURL(result.blob);setReference(url);setGenStatus("Reference generated successfully. It is ready for your drawing round.",100);btn.textContent="GENERATE ANOTHER IMAGE ↗";
- }catch(err){console.error(err);setGenStatus("Generation unavailable",0);showError(err&&err.message?err.message:"Could not start local AI generation. Try again or import an image manually.");btn.textContent="TRY FREE AI AGAIN ↗"}
- finally{localAIBusy=false;btn.disabled=false}
+  setGenStatus("Generating your reference image on this computer…",5);
+  const {promise}=localAIClient.generate({prompt:"A polished, clear illustration of "+prompt+". Centered subject, full composition, distinct silhouette, coherent details, attractive colors, uncluttered background.",seed:Math.floor(Math.random()*2147483647)},e=>setGenStatus("Generating image · "+(e.phase||"working"),e.pct),{busyPolicy:"queue",debounceMs:100});
+  const result=await promise;
+  if(!result?.ok)throw new Error(result?.message||("Image generation failed: "+(result?.reason||"unknown error")));
+  const url=URL.createObjectURL(result.blob);setReference(url);
+  setGenStatus("Your AI reference is ready!",100);
+  return true;
+ }catch(err){console.error("SketchRush AI generation error:",err);setGenStatus("Generation failed",0);showError(err?.message||"The local AI generator could not run.");return false}
+ finally{localAIBusy=false;btn.disabled=false;btn.textContent="CREATE CHALLENGE"}
 }
-$("generateLocalBtn").addEventListener("click",generateLocalReference);
+
 clearCanvas();updateUndoRedo();updateTimer();
 })();
