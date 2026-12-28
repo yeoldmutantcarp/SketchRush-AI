@@ -20,8 +20,8 @@ https://perchance.org/ai-text-to-image-generator
 
 1. Enter your idea in SketchRush AI and select a difficulty.
 2. Click Create Challenge.
-3. Click Open Perchance generator.
-4. Enter the same prompt in Perchance and generate an image.
+3. Click Copy prompt, then Open Perchance generator.
+4. Paste your copied prompt into Perchance and generate an image.
 5. Save the generated image from Perchance.
 6. Return to SketchRush AI and click Import generated image.
 7. Start drawing.
