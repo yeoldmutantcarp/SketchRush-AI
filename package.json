@@ -1,0 +1,17 @@
+{
+  "name": "sketchrush-ai",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@xenova/transformers": "latest",
+    "onnxruntime-web": "^1.18.0",
+    "web-txt2img": "^0.3.1"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}
