@@ -14,19 +14,28 @@ SketchRush AI is a free browser drawing challenge. Enter an idea, generate a ref
 - Desktop, tablet and touch support.
 - Custom SVG favicon. No account or paid API required.
 
-## Perchance image generation
-SketchRush AI uses Perchance's free AI image generator:
-https://perchance.org/ai-text-to-image-generator
+## Automatic free AI image generation
 
-1. Enter your idea in SketchRush AI and select a difficulty.
-2. Click Create Challenge.
-3. Click Copy prompt, then Open Perchance generator.
-4. Paste your copied prompt into Perchance and generate an image.
-5. Save the generated image from Perchance.
-6. Return to SketchRush AI and click Import generated image.
-7. Start drawing.
+SketchRush AI now includes an optional **Generate with Free AI** mode. It uses the open-source `web-txt2img` browser library with the SD-Turbo model.
 
-**Integration note:** Perchance provides a text-to-image plugin for generators built on Perchance, but does not document a public third-party API. This version uses Perchance's official generator with image import. It does not pretend to call an undocumented API or silently use another image provider.
+- No paid API, subscription, credits, API key, account, or credit card.
+- Image inference runs locally in the browser using WebGPU; there is no image-generation server.
+- The first use downloads the model files (several GB). The browser may cache them for later visits.
+- Requires a compatible WebGPU browser and graphics device. If WebGPU is unavailable or the device runs out of memory, use the manual image-import option instead.
+- The model generates 512×512 images. Results and speed vary by hardware.
+
+The library and model are open source; see [web-txt2img](https://github.com/lacerbi/web-txt2img) and its [technical documentation](https://github.com/lacerbi/web-txt2img/blob/main/README.md).
+
+## Optional Perchance import
+
+You can still use Perchance manually if you prefer its image style:
+
+1. Enter your idea in SketchRush AI.
+2. Click Open Perchance generator.
+3. Generate an image on Perchance and save it.
+4. Return to SketchRush AI and import the saved image.
+
+SketchRush does not call an undocumented Perchance API or automate another site's private browser controls.
 
 ## Scoring
 The score is calculated locally in the browser. It combines downscaled luminance structure, edge patterns and coarse colour distribution. It is an approximate visual similarity measure, not an AI judgement of artistic quality. A score of 50% or higher passes the round.
