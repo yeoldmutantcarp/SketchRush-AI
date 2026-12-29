@@ -33,11 +33,22 @@ This repository uses Vite to bundle the AI worker and its dependencies. GitHub A
 
 In repository **Settings → Pages**, set **Build and deployment → Source** to **GitHub Actions**. The workflow is `.github/workflows/pages.yml`.
 
-## Scoring
-The score is calculated locally in the browser. It combines downscaled luminance structure, edge patterns and coarse colour distribution. It is an approximate visual similarity measure, not an AI judgement of artistic quality. A score of 50% or higher passes the round.
+## AI drawing comparison
+
+The results screen uses **DINOv3 ViT-S/16** from Hugging Face through the official `@huggingface/transformers` JavaScript library.
+
+- Model: [onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX](https://huggingface.co/onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX)
+- The model extracts 196 spatial patch features from each image instead of reducing each image to one global CLIP vector.
+- Comparison checks corresponding regions and nearby regions in both directions, then includes a modest drawing-coverage agreement term.
+- Runs in the browser with WebGPU when available and falls back to WASM.
+- First comparison downloads the model from Hugging Face; subsequent visits can use the browser cache.
+- No API key, paid inference endpoint, subscription, credits, account, or credit card is required.
+
+The displayed percentage is an **AI visual-match estimate**, not a scientifically calibrated probability or a judgement of artistic skill. DINOv3 is a general-purpose vision model, not a model trained specifically to grade hand-drawn copies. A truly calibrated score would require a labelled dataset of reference/drawing pairs and validation across drawing styles.
 
 ## Run locally
-Open index.html in a modern browser. No build step or package installation is needed.
+
+Install Node.js, run `npm install`, then `npm run build`. Open the generated `dist` folder through a local web server. The project uses Vite to bundle the Hugging Face model runtime and the image-generation worker.
 
 ## Publish with GitHub Pages
 1. Open Settings → Pages in this repository.
