@@ -35,18 +35,16 @@ In repository **Settings → Pages**, set **Build and deployment → Source** to
 
 ## AI drawing comparison
 
-The results screen uses **DINOv2-small** from Hugging Face through the official `@huggingface/transformers` JavaScript library.
+The results screen uses Hugging Face's documented **CLIP ViT-B/32** image-feature-extraction pipeline through `@huggingface/transformers`.
 
-- Model: [Xenova/dinov2-small](https://huggingface.co/Xenova/dinov2-small)
-- The model produces learned image features for local regions as well as a global image feature.
-- SketchRush compares corresponding regions and nearby regions in both directions.
-- A blank white canvas is analysed as a per-round baseline, so the shared white background cannot by itself produce a passing score.
-- The AI region features provide the main score; a small coverage term checks how much of the composition has been drawn.
-- Runs locally in the browser with WebGPU when available and falls back to WASM.
-- First comparison downloads the quantized model from Hugging Face; later visits can use the browser cache.
-- No API key, paid inference endpoint, subscription, credits, account, or credit card is required.
+- Model: [Xenova/clip-vit-base-patch32](https://huggingface.co/Xenova/clip-vit-base-patch32)
+- Compares whole-image features and four regional crops.
+- Includes a small composition-coverage term.
+- Runs locally in the browser using WebGPU where available, with a WASM fallback.
+- First use downloads model files from Hugging Face; the browser can cache them for later.
+- No inference API, API key, paid credits, account, subscription or credit card is required.
 
-The displayed percentage is an **AI visual-match estimate**, not a scientifically calibrated probability or a judgement of artistic skill. DINOv2 is a general-purpose vision model, not a model trained specifically to grade hand-drawn copies. The blank-canvas baseline reduces one major false-positive cause, but a truly calibrated score would require a labelled dataset of reference/drawing pairs and validation across drawing styles.
+The score is an AI visual-match estimate, not a calibrated probability. CLIP was not trained specifically to grade hand-drawn copies, so results can still differ from human judgement.
 
 ## Run locally
 
