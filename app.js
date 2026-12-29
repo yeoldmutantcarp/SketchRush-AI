@@ -1,5 +1,5 @@
 import { Txt2ImgWorkerClient } from "web-txt2img";
-import { env, pipeline } from "@xenova/transformers";
+import { env, pipeline } from "@huggingface/transformers";
 
 env.allowLocalModels = false;
 env.allowRemoteModels = true;
@@ -28,57 +28,112 @@ function moveDraw(e){if(!drawing)return;e.preventDefault();const p=point(e);ctx.
 function endDraw(){if(!drawing)return;drawing=false;ctx.closePath();strokes++;$("strokeStatus").textContent=strokes+" stroke"+(strokes===1?"":"s")}
 function selectedMime(){const v=$("downloadFormat").value;return v==="jpeg"?"image/jpeg":v==="webp"?"image/webp":"image/png"}function selectedExt(){return $("downloadFormat").value}function exportDrawing(type=selectedMime(),quality=.92){const out=document.createElement("canvas");out.width=canvas.width;out.height=canvas.height;const c=out.getContext("2d");c.fillStyle="#fff";c.fillRect(0,0,out.width,out.height);c.drawImage(canvas,0,0);return out.toDataURL(type,quality)}function exportReference(type=selectedMime(),quality=.92){const out=document.createElement("canvas");out.width=referenceImage.naturalWidth||referenceImage.width;out.height=referenceImage.naturalHeight||referenceImage.height;const c=out.getContext("2d");c.fillStyle="#fff";c.fillRect(0,0,out.width,out.height);c.drawImage(referenceImage,0,0,out.width,out.height);return out.toDataURL(type,quality)}
 function download(data,name){const a=document.createElement("a");a.href=data;a.download=name;document.body.appendChild(a);a.click();a.remove()}
-function features(source){
- const w=72,h=72,el=document.createElement("canvas");el.width=w;el.height=h;
- const x=el.getContext("2d",{willReadFrequently:true});x.fillStyle="#fff";x.fillRect(0,0,w,h);x.drawImage(source,0,0,w,h);
- const d=x.getImageData(0,0,w,h).data,lum=new Float32Array(w*h),edge=new Float32Array(w*h),occ=new Float32Array(w*h),cells=new Float32Array(8*8*3),cellCount=new Float32Array(64),hist=new Float32Array(12);
- for(let i=0;i<w*h;i++){const k=i*4,r=d[k],g=d[k+1],b=d[k+2];lum[i]=(r*.2126+g*.7152+b*.0722)/255;const sat=Math.max(r,g,b)-Math.min(r,g,b);occ[i]=lum[i]<.88||sat>32?1:0;const cx=Math.min(7,Math.floor((i%w)/9)),cy=Math.min(7,Math.floor(Math.floor(i/w)/9)),ci=cy*8+cx;cells[ci*3]+=r/255;cells[ci*3+1]+=g/255;cells[ci*3+2]+=b/255;cellCount[ci]++;const hue=(Math.atan2(Math.sqrt(3)*(g-b),2*r-g-b)+Math.PI)/(2*Math.PI);hist[Math.min(5,Math.floor(hue*6))]++;hist[6+(sat>48?1:0)]++}
- for(let i=0;i<64;i++)if(cellCount[i])for(let k=0;k<3;k++)cells[i*3+k]/=cellCount[i];
- for(let y=1;y<h-1;y++)for(let xx=1;xx<w-1;xx++){const i=y*w+xx,gx=lum[i+1]-lum[i-1],gy=lum[i+w]-lum[i-w];edge[i]=Math.min(1,Math.hypot(gx,gy)*3)}
- const sum=hist.reduce((s,v)=>s+v,0)||1;for(let i=0;i<hist.length;i++)hist[i]/=sum;
- return{lum,edge,occ,cells,hist};
-}
-function scoreFeatures(a,b){
- const mean=(x,y)=>{let d=0;for(let i=0;i<x.length;i++)d+=Math.abs(x[i]-y[i]);return d/x.length};
- const lum=1-mean(a.lum,b.lum),edges=1-mean(a.edge,b.edge),occupancy=1-mean(a.occ,b.occ);
- let colour=0;for(let i=0;i<a.cells.length;i++)colour+=Math.abs(a.cells[i]-b.cells[i]);colour=1-colour/a.cells.length;
- let hist=0;for(let i=0;i<a.hist.length;i++)hist+=Math.abs(a.hist[i]-b.hist[i]);hist=1-hist/2;
- // Local spatial colour and occupied-shape agreement prevent a random scribble from receiving a high score.
- const raw=Math.max(0,Math.min(1,.20*lum+.28*edges+.24*occupancy+.20*colour+.08*hist));
- const blank=b.occ.reduce((s,v)=>s+v,0)/b.occ.length;
- const ref=a.occ.reduce((s,v)=>s+v,0)/a.occ.length;
- const coveragePenalty=blank<Math.max(.015,ref*.12)?0.45:1;
- return Math.round(raw*coveragePenalty*100);
-}
-let clipExtractorPromise=null,clipExtractorDevice="wasm";
-async function getClipExtractor(){
- if(clipExtractorPromise)return clipExtractorPromise;
- clipExtractorPromise=(async()=>{
+// SketchRush AI comparison: DINOv3 patch features from Hugging Face.
+// Unlike a single whole-image CLIP vector, patch features preserve where visual
+// structures occur, which is important when comparing a drawing with a reference.
+const HF_VISION_MODEL="onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX";
+let visionExtractorPromise=null,visionDevice="wasm";
+async function getVisionExtractor(){
+ if(visionExtractorPromise)return visionExtractorPromise;
+ visionExtractorPromise=(async()=>{
+  const opts={dtype:"q4"};
   if(navigator.gpu){
-   try{clipExtractorDevice="webgpu";return await pipeline("image-feature-extraction","Xenova/clip-vit-base-patch32",{device:"webgpu"})}
-   catch(err){console.warn("CLIP WebGPU unavailable; falling back to WASM",err)}
+   try{visionDevice="webgpu";return await pipeline("image-feature-extraction",HF_VISION_MODEL,{...opts,device:"webgpu"})}
+   catch(err){console.warn("DINOv3 WebGPU unavailable; using WASM",err)}
   }
-  clipExtractorDevice="wasm";
-  return await pipeline("image-feature-extraction","Xenova/clip-vit-base-patch32",{device:"wasm"});
+  visionDevice="wasm";
+  return await pipeline("image-feature-extraction",HF_VISION_MODEL,{...opts,device:"wasm"});
  })();
- try{return await clipExtractorPromise}catch(err){clipExtractorPromise=null;throw err}
+ try{return await visionExtractorPromise}catch(err){visionExtractorPromise=null;throw err}
 }
-function cosineSimilarity(a,b){
- const x=a.data||a,y=b.data||b;if(!x||!y||x.length!==y.length)throw new Error("The AI model returned incompatible image embeddings.");
- let dot=0,nx=0,ny=0;for(let i=0;i<x.length;i++){dot+=x[i]*y[i];nx+=x[i]*x[i];ny+=y[i]*y[i]}
- return dot/(Math.sqrt(nx)*Math.sqrt(ny)||1);
+function makeComparisonImage(source,isDrawing){
+ const size=224,out=document.createElement("canvas");out.width=size;out.height=size;
+ const x=out.getContext("2d",{willReadFrequently:true});x.fillStyle="#fff";x.fillRect(0,0,size,size);
+ const sw=source.naturalWidth||source.videoWidth||source.width,sh=source.naturalHeight||source.videoHeight||source.height;
+ if(!sw||!sh)throw new Error("One of the images has no readable dimensions.");
+ if(isDrawing){
+  // The drawing canvas is landscape while the reference art is square.
+  // Compare its central square so the two subjects use the same framing.
+  const side=Math.min(sw,sh),sx=(sw-side)/2,sy=(sh-side)/2;
+  x.drawImage(source,sx,sy,side,side,0,0,size,size);
+ }else{
+  const scale=Math.min(size/sw,size/sh),dw=sw*scale,dh=sh*scale;
+  x.drawImage(source,(size-dw)/2,(size-dh)/2,dw,dh);
+ }
+ return out;
+}
+function canvasBlob(canvas){
+ return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(new Error("Could not prepare an image for AI analysis.")),"image/png"));
+}
+function patchForeground(canvas){
+ const {data}=canvas.getContext("2d",{willReadFrequently:true}).getImageData(0,0,224,224);
+ const result=new Float32Array(196);
+ for(let py=0;py<14;py++)for(let px=0;px<14;px++){
+  let ink=0,total=0;
+  for(let y=py*16;y<(py+1)*16;y++)for(let x=px*16;x<(px+1)*16;x++){
+   const k=(y*224+x)*4,r=data[k],g=data[k+1],b=data[k+2];
+   const distance=Math.max(255-r,255-g,255-b);
+   ink+=Math.max(0,Math.min(1,(distance-14)/100));total++;
+  }
+  result[py*14+px]=ink/total;
+ }
+ return result;
+}
+function cosineAt(a,ai,b,bi,dim){
+ let dot=0,aa=0,bb=0,oa=ai*dim,ob=bi*dim;
+ for(let k=0;k<dim;k++){const x=a[oa+k],y=b[ob+k];dot+=x*y;aa+=x*x;bb+=y*y}
+ return dot/(Math.sqrt(aa*bb)||1);
+}
+function patchMatchScore(ref,dra,refInk,draInk){
+ const dim=ref.dims[2],tokens=ref.dims[1],patchCount=196,offset=tokens-patchCount;
+ if(!dim||offset<1||dra.dims[1]!==tokens||dra.dims[2]!==dim)throw new Error("Unexpected DINOv3 feature dimensions; the model output could not be compared safely.");
+ const r=ref.data,d=dra.data;
+ const direction=(left,right,leftInk,rightInk)=>{
+  let weighted=0,weights=0,coverageDiff=0,coverageWeight=0;
+  for(let y=0;y<14;y++)for(let x=0;x<14;x++){
+   const i=y*14+x,weight=.12+Math.max(leftInk[i],rightInk[i])*2.2;
+   const aligned=cosineAt(left,offset+i,right,offset+i,dim);
+   let nearby=-1;
+   for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+    const xx=x+dx,yy=y+dy;if(xx<0||xx>=14||yy<0||yy>=14)continue;
+    nearby=Math.max(nearby,cosineAt(left,offset+i,right,offset+yy*14+xx,dim));
+   }
+   // Keep exact spatial alignment dominant; a small neighbourhood tolerates
+   // slightly misplaced hand-drawn shapes without rewarding arbitrary scribbles.
+   const local=.78*aligned+.22*nearby;
+   weighted+=local*weight;weights+=weight;
+   coverageDiff+=Math.abs(leftInk[i]-rightInk[i]);coverageWeight++;
+  }
+  return{similarity:weighted/weights,coverage:1-coverageDiff/coverageWeight};
+ };
+ const forward=direction(r,d,refInk,draInk),backward=direction(d,r,draInk,refInk);
+ const visual=(forward.similarity+backward.similarity)/2;
+ const coverage=(forward.coverage+backward.coverage)/2;
+ // DINO cosine values are not percentages. This is an explicitly labelled
+ // estimate, combining spatial patch agreement with drawing-coverage agreement.
+ const visual01=Math.max(0,Math.min(1,(visual-.20)/.62));
+ const coverage01=Math.max(0,Math.min(1,coverage));
+ const score=Math.round(100*(.82*visual01+.18*coverage01));
+ return{score,visual,coverage,patches:patchCount};
 }
 async function compareImagesWithAI(){
- const status=$("microcopyStatus");if(status)status.textContent="Loading CLIP vision model for AI comparison…";
- const extractor=await getClipExtractor();
- if(status)status.textContent="AI is analysing both images…";
- const referenceFeatures=await extractor(referenceImage,{pool:true});
- const drawingFeatures=await extractor(canvas,{pool:true});
- const similarity=cosineSimilarity(referenceFeatures,drawingFeatures);
- // CLIP cosine scores are not percentages. Calibrate a transparent display range
- // so unrelated images stay low while close visual/semantic matches score higher.
- const score=Math.round(Math.max(0,Math.min(100,(similarity-0.12)/0.48*100)));
- return{score,raw:similarity,device:clipExtractorDevice};
+ const status=$("microcopyStatus");
+ if(status)status.textContent="Loading DINOv3 vision model from Hugging Face…";
+ const extractor=await getVisionExtractor();
+ if(status)status.textContent="Preparing both images for a spatial AI comparison…";
+ const refCanvas=makeComparisonImage(referenceImage,false);
+ const drawCanvas=makeComparisonImage(canvas,true);
+ const [refBlob,drawBlob]=await Promise.all([canvasBlob(refCanvas),canvasBlob(drawCanvas)]);
+ const refUrl=URL.createObjectURL(refBlob),drawUrl=URL.createObjectURL(drawBlob);
+ try{
+  if(status)status.textContent="DINOv3 is analysing 196 image regions in each picture…";
+  const [refFeatures,drawFeatures]=await Promise.all([
+   extractor(refUrl,{pool:false}),
+   extractor(drawUrl,{pool:false})
+  ]);
+  const result=patchMatchScore(refFeatures,drawFeatures,patchForeground(refCanvas),patchForeground(drawCanvas));
+  return{...result,device:visionDevice};
+ }finally{URL.revokeObjectURL(refUrl);URL.revokeObjectURL(drawUrl)}
 }
 async function finishRound(timeUp=false){
  if(timerId){clearInterval(timerId);timerId=null}drawing=false;roundStarted=false;
@@ -88,7 +143,7 @@ async function finishRound(timeUp=false){
  $("resultReference").src=referenceUrl;$("resultDrawing").src=drawingUrl;
  $("scoreValue").textContent="…";$("scoreRing").style.borderColor="#a78bfa";$("scoreValue").style.color="#a78bfa";
  $("resultKicker").textContent="✦ AI COMPARISON";$("resultTitle").textContent="Analysing your drawing…";
- $("resultDescription").textContent="A vision model is comparing the reference and your drawing. The first comparison downloads the model.";
+ $("resultDescription").textContent="Hugging Face DINOv3 is comparing the two images region by region. The first comparison downloads the model.";
  $("microcopyStatus").textContent="Loading AI vision model…";
  $("saveOriginal").onclick=()=>download(exportReference(),"sketchrush-reference."+selectedExt());
  $("saveDrawing").onclick=()=>download(exportDrawing(),"sketchrush-drawing."+selectedExt());
@@ -98,8 +153,8 @@ async function finishRound(timeUp=false){
   $("scoreValue").textContent=score+"%";$("scoreRing").style.borderColor=score>=50?"#75e5ae":"#ff799c";$("scoreValue").style.color=score>=50?"#75e5ae":"#ff799c";
   $("resultKicker").textContent=score>=50?"✦ AI MATCH":"AI MATCH RESULT";
   $("resultTitle").textContent=score>=50?"Strong match!":"Keep practising!";
-  $("resultDescription").textContent=(timeUp?"Time ran out. ":"")+(score>=50?"The AI found a good visual match.":"The AI found a weaker match. Try matching the main subject, silhouette and key colours.");
-  $("microcopyStatus").textContent="Compared with CLIP image embeddings ("+result.device.toUpperCase()+"). This is an AI similarity estimate, not a perfect artistic judgement.";
+  $("resultDescription").textContent=(timeUp?"Time ran out. ":"")+(score>=50?"The AI found a strong visual match.":"The AI found a weaker visual match. Try matching the main shapes, their positions and the overall coverage.");
+  $("microcopyStatus").textContent="Compared with Hugging Face DINOv3 patch features ("+result.device.toUpperCase()+"). This is an AI visual-match estimate, not a guaranteed measure of artistic skill.";
  }catch(err){
   console.error("AI image comparison failed:",err);
   $("scoreValue").textContent="—";$("scoreRing").style.borderColor="#ff799c";$("scoreValue").style.color="#ff799c";
