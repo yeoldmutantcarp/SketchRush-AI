@@ -1,5 +1,5 @@
 import { Txt2ImgWorkerClient } from "web-txt2img";
-import { env } from "@xenova/transformers";
+import { env, pipeline } from "@xenova/transformers";
 
 env.allowLocalModels = false;
 env.allowRemoteModels = true;
@@ -50,7 +50,64 @@ function scoreFeatures(a,b){
  const coveragePenalty=blank<Math.max(.015,ref*.12)?0.45:1;
  return Math.round(raw*coveragePenalty*100);
 }
-function finishRound(timeUp=false){if(timerId){clearInterval(timerId);timerId=null}drawing=false;roundStarted=false;if(!referenceImage){$("challengePanel").classList.add("hidden");$("setupPanel").classList.remove("hidden");showError("Generate a challenge or import a reference image before submitting. Your round has been paused.");return}const drawingUrl=exportDrawing();let score=0;try{score=scoreFeatures(features(referenceImage),features(canvas))}catch(err){console.warn(err)}$("challengePanel").classList.add("hidden");$("resultsPanel").classList.remove("hidden");$("resultReference").src=referenceUrl;$("resultDrawing").src=drawingUrl;$("scoreValue").textContent=score+"%";$("scoreRing").style.borderColor=score>=50?"#75e5ae":"#ff799c";$("scoreValue").style.color=score>=50?"#75e5ae":"#ff799c";$("resultKicker").textContent=score>=50?"✦ CHALLENGE PASSED":"CHALLENGE COMPLETE";$("resultTitle").textContent=score>=50?"You did it!":"Keep practising!";$("resultDescription").textContent=(timeUp?"Time ran out. ":"")+(score>=50?"You reached the 50% target. Great work!":"You scored below 50% this time. Try again and focus on the overall shapes.");$("saveOriginal").onclick=()=>download(exportReference(),"sketchrush-reference."+selectedExt());$("saveDrawing").onclick=()=>download(exportDrawing(),"sketchrush-drawing."+selectedExt());$("resultsPanel").scrollIntoView({behavior:"smooth",block:"start"})}
+let clipExtractorPromise=null,clipExtractorDevice="wasm";
+async function getClipExtractor(){
+ if(clipExtractorPromise)return clipExtractorPromise;
+ clipExtractorPromise=(async()=>{
+  if(navigator.gpu){
+   try{clipExtractorDevice="webgpu";return await pipeline("image-feature-extraction","Xenova/clip-vit-base-patch32",{device:"webgpu"})}
+   catch(err){console.warn("CLIP WebGPU unavailable; falling back to WASM",err)}
+  }
+  clipExtractorDevice="wasm";
+  return await pipeline("image-feature-extraction","Xenova/clip-vit-base-patch32",{device:"wasm"});
+ })();
+ try{return await clipExtractorPromise}catch(err){clipExtractorPromise=null;throw err}
+}
+function cosineSimilarity(a,b){
+ const x=a.data||a,y=b.data||b;if(!x||!y||x.length!==y.length)throw new Error("The AI model returned incompatible image embeddings.");
+ let dot=0,nx=0,ny=0;for(let i=0;i<x.length;i++){dot+=x[i]*y[i];nx+=x[i]*x[i];ny+=y[i]*y[i]}
+ return dot/(Math.sqrt(nx)*Math.sqrt(ny)||1);
+}
+async function compareImagesWithAI(){
+ const status=$("microcopyStatus");if(status)status.textContent="Loading CLIP vision model for AI comparison…";
+ const extractor=await getClipExtractor();
+ if(status)status.textContent="AI is analysing both images…";
+ const referenceFeatures=await extractor(referenceImage,{pool:true});
+ const drawingFeatures=await extractor(canvas,{pool:true});
+ const similarity=cosineSimilarity(referenceFeatures,drawingFeatures);
+ // CLIP cosine scores are not percentages. Calibrate a transparent display range
+ // so unrelated images stay low while close visual/semantic matches score higher.
+ const score=Math.round(Math.max(0,Math.min(100,(similarity-0.12)/0.48*100)));
+ return{score,raw:similarity,device:clipExtractorDevice};
+}
+async function finishRound(timeUp=false){
+ if(timerId){clearInterval(timerId);timerId=null}drawing=false;roundStarted=false;
+ if(!referenceImage){$("challengePanel").classList.add("hidden");$("setupPanel").classList.remove("hidden");showError("Generate a challenge or import a reference image before submitting. Your round has been paused.");return}
+ const drawingUrl=exportDrawing();
+ $("challengePanel").classList.add("hidden");$("resultsPanel").classList.remove("hidden");
+ $("resultReference").src=referenceUrl;$("resultDrawing").src=drawingUrl;
+ $("scoreValue").textContent="…";$("scoreRing").style.borderColor="#a78bfa";$("scoreValue").style.color="#a78bfa";
+ $("resultKicker").textContent="✦ AI COMPARISON";$("resultTitle").textContent="Analysing your drawing…";
+ $("resultDescription").textContent="A vision model is comparing the reference and your drawing. The first comparison downloads the model.";
+ $("microcopyStatus").textContent="Loading AI vision model…";
+ $("saveOriginal").onclick=()=>download(exportReference(),"sketchrush-reference."+selectedExt());
+ $("saveDrawing").onclick=()=>download(exportDrawing(),"sketchrush-drawing."+selectedExt());
+ $("resultsPanel").scrollIntoView({behavior:"smooth",block:"start"});
+ try{
+  const result=await compareImagesWithAI(),score=result.score;
+  $("scoreValue").textContent=score+"%";$("scoreRing").style.borderColor=score>=50?"#75e5ae":"#ff799c";$("scoreValue").style.color=score>=50?"#75e5ae":"#ff799c";
+  $("resultKicker").textContent=score>=50?"✦ AI MATCH":"AI MATCH RESULT";
+  $("resultTitle").textContent=score>=50?"Strong match!":"Keep practising!";
+  $("resultDescription").textContent=(timeUp?"Time ran out. ":"")+(score>=50?"The AI found a good visual match.":"The AI found a weaker match. Try matching the main subject, silhouette and key colours.");
+  $("microcopyStatus").textContent="Compared with CLIP image embeddings ("+result.device.toUpperCase()+"). This is an AI similarity estimate, not a perfect artistic judgement.";
+ }catch(err){
+  console.error("AI image comparison failed:",err);
+  $("scoreValue").textContent="—";$("scoreRing").style.borderColor="#ff799c";$("scoreValue").style.color="#ff799c";
+  $("resultKicker").textContent="AI COMPARISON UNAVAILABLE";$("resultTitle").textContent="Couldn't analyse the images";
+  $("resultDescription").textContent="The AI vision model could not load or run. Check your internet connection and browser memory, then try again.";
+  $("microcopyStatus").textContent="AI comparison failed: "+(err?.message||"unknown error")+". No non-AI score has been substituted.";
+ }
+}
 $("randomPrompt").addEventListener("click",()=>{$("promptInput").value=ideas[Math.floor(Math.random()*ideas.length)];clearError()});
 document.querySelectorAll(".difficulty").forEach(b=>b.addEventListener("click",()=>{difficulty=b.dataset.level;document.querySelectorAll(".difficulty").forEach(x=>x.classList.toggle("active",x===b))}));
 $("startBtn").addEventListener("click",startRound);$("referenceUpload").addEventListener("change",e=>{const f=e.target.files&&e.target.files[0];if(!f)return;if(!f.type.startsWith("image/")){showError("Please choose an image file.");return}const r=new FileReader();r.onload=()=>{setReference(r.result);clearError()};r.readAsDataURL(f)});
