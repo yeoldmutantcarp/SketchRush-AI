@@ -2,7 +2,7 @@
 
 **See it. Sketch it. Beat the clock.**
 
-SketchRush AI is a free browser drawing challenge. Enter an idea, generate a reference image with Perchance, and race the timer to recreate it.
+SketchRush AI is a free browser drawing challenge. Enter an idea, generate a reference image locally with SD-Turbo, and race the timer to recreate it.
 
 ## Features
 - Four difficulties: Easy (3:00), Normal (2:00), Hard (1:15), Expert (0:45).
@@ -35,16 +35,18 @@ In repository **Settings → Pages**, set **Build and deployment → Source** to
 
 ## AI drawing comparison
 
-The results screen uses **DINOv3 ViT-S/16** from Hugging Face through the official `@huggingface/transformers` JavaScript library.
+The results screen uses **DINOv2-small** from Hugging Face through the official `@huggingface/transformers` JavaScript library.
 
-- Model: [onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX](https://huggingface.co/onnx-community/dinov3-vits16-pretrain-lvd1689m-ONNX)
-- The model extracts 196 spatial patch features from each image instead of reducing each image to one global CLIP vector.
-- Comparison checks corresponding regions and nearby regions in both directions, then includes a modest drawing-coverage agreement term.
-- Runs in the browser with WebGPU when available and falls back to WASM.
-- First comparison downloads the model from Hugging Face; subsequent visits can use the browser cache.
+- Model: [Xenova/dinov2-small](https://huggingface.co/Xenova/dinov2-small)
+- The model produces learned image features for local regions as well as a global image feature.
+- SketchRush compares corresponding regions and nearby regions in both directions.
+- A blank white canvas is analysed as a per-round baseline, so the shared white background cannot by itself produce a passing score.
+- The AI region features provide the main score; a small coverage term checks how much of the composition has been drawn.
+- Runs locally in the browser with WebGPU when available and falls back to WASM.
+- First comparison downloads the quantized model from Hugging Face; later visits can use the browser cache.
 - No API key, paid inference endpoint, subscription, credits, account, or credit card is required.
 
-The displayed percentage is an **AI visual-match estimate**, not a scientifically calibrated probability or a judgement of artistic skill. DINOv3 is a general-purpose vision model, not a model trained specifically to grade hand-drawn copies. A truly calibrated score would require a labelled dataset of reference/drawing pairs and validation across drawing styles.
+The displayed percentage is an **AI visual-match estimate**, not a scientifically calibrated probability or a judgement of artistic skill. DINOv2 is a general-purpose vision model, not a model trained specifically to grade hand-drawn copies. The blank-canvas baseline reduces one major false-positive cause, but a truly calibrated score would require a labelled dataset of reference/drawing pairs and validation across drawing styles.
 
 ## Run locally
 
